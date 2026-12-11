@@ -277,6 +277,7 @@ fun LineDetailScreen(
         topBar = {
             LineTopBar(
                 title = static?.line?.displayLineNameWithoutDiversion?.takeIf { it.isNotBlank() } ?: state.lineNameHint,
+                lineTag = static?.lineTag.orEmpty(),
                 isFavorite = state.isFavorite,
                 actionsEnabled = static != null && state.selectedStop != null,
                 onBack = { onEvent(LineDetailEvent.Back) },
@@ -613,6 +614,7 @@ private fun FollowUpPickerRow(
 @Composable
 private fun LineTopBar(
     title: String,
+    lineTag: String,
     isFavorite: Boolean,
     actionsEnabled: Boolean,
     onBack: () -> Unit,
@@ -621,13 +623,23 @@ private fun LineTopBar(
 ) {
     TopAppBar(
         title = {
-            Text(
-                text = title,
-                fontSize = 22.sp,
-                fontWeight = FontWeight.Black,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
+            Column {
+                Text(
+                    text = title,
+                    fontSize = 22.sp,
+                    fontWeight = FontWeight.Black,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                if (lineTag.isNotBlank()) {
+                    Text(
+                        text = lineTag,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = TrackrTheme.colors.warn
+                    )
+                }
+            }
         },
         navigationIcon = {
             IconButton(onClick = onBack) {

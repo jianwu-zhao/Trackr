@@ -40,8 +40,8 @@ class BusStopWidgetWorker(
         private const val PERIODIC_WORK = "bus_stop_widget_periodic"
         private const val REFRESH_WORK = "bus_stop_widget_refresh"
 
-        /** 和原来 `bus_stop_widget_info.xml` 的 `updatePeriodMillis="1800000"` 一样 30 分钟 */
-        private const val PERIOD_MINUTES = 30L
+        /** WorkManager 周期下限是 15 分钟；要更快的实时刷新得配合前台服务，否则桌面卡最多 15 分钟一更 */
+        private const val PERIOD_MINUTES = 15L
 
         /** 周期刷新；已排上就不动（KEEP），不会每次 onUpdate 重置周期 */
         fun schedulePeriodic(context: Context) {

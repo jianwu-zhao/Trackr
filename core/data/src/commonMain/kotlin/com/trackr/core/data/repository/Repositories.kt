@@ -160,6 +160,8 @@ interface FavoritesRepository {
 
     /** 有就删、没有就加到最前；返回 true 表示这次是加 */
     suspend fun toggleFavorite(item: FavoriteStationLine): Boolean
+    /** 改已收藏的线路（如切换数据源后换 lineId）：内容换成传进来的，位置分组不变；没收藏时什么都不做 */
+    suspend fun updateFavorite(item: FavoriteStationLine)
     suspend fun removeFavorite(id: String)
 
     /** 收藏的站（issue #47），按合一顺序 */

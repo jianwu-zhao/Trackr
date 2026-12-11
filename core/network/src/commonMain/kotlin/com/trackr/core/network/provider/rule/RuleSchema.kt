@@ -485,6 +485,8 @@ data class LiveBusMapping(
     val lat: FieldRule? = null,
     val lng: FieldRule? = null,
     val etaSeconds: FieldRule? = null,
+    /** 接口给的是"到达的绝对毫秒时间戳"时写这里，引擎用当前时间算出 etaSeconds */
+    val etaMillis: FieldRule? = null,
     val distanceToTargetMeters: FieldRule? = null,
     val expectedArrivalTimeText: FieldRule? = null,
     val capacityLevel: FieldRule? = null,
@@ -618,7 +620,9 @@ data class TimetableSegmentMapping(
     val toTime: FieldRule? = null,
     val intervalMinutes: FieldRule? = null,
     val intervalTips: FieldRule? = null,
-    val departuresPath: String? = null
+    val departuresPath: String? = null,
+    /** 时段标签（如「早高峰」），显示在发车间隔前面 */
+    val peakLabel: FieldRule? = null
 )
 
 @Serializable

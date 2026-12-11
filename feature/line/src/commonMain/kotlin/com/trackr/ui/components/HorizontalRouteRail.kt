@@ -1,6 +1,12 @@
 package com.trackr.ui.components
 
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
@@ -32,6 +38,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
@@ -169,6 +177,15 @@ fun HorizontalRouteRail(
     val selectedOrder = selectedStop?.order ?: 1
     val busColors = MaterialTheme.busColors
     val placements = remember(stops, buses) { placeBuses(stops, buses) }
+    val flowTransition = rememberInfiniteTransition(label = "railFlow")
+    val flowPhase by flowTransition.animateFloat(
+        initialValue = 0f, targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 2600, easing = androidx.compose.animation.core.LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "railFlowPhase"
+    )
 
     // 没有卡片：轨道和站名直接铺在页面背景上，和竖排走向条一致；左右贴满整宽，组件内留 16dp
     Box(
@@ -222,6 +239,13 @@ fun HorizontalRouteRail(
                                         arrowArm = arrowArm,
                                         arrowSpread = arrowSpread
                                     )
+                                }
+                                if (stops.size >= 2) {
+                                    val fullStart = (RailSidePadding + RailColumnWidth / 2).toPx()
+                                    val fullEnd = (RailSidePadding + RailColumnWidth * (stops.size - 1) + RailColumnWidth / 2).toPx()
+                                    val flowX = fullStart + (fullEnd - fullStart) * flowPhase
+                                    drawCircle(color = busColors.busChipContent.copy(alpha = 0.18f), radius = 5.dp.toPx(), center = Offset(flowX, y))
+                                    drawCircle(color = busColors.busChipContent.copy(alpha = 0.85f), radius = 2.dp.toPx(), center = Offset(flowX, y))
                                 }
                             }
                         }
@@ -302,8 +326,11 @@ private fun RailStopColumn(
             fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal
         )
         if (isConditionStop) {
+            // 显示规则给的 statusNote（如「响应式」「分时段」「临时不停靠」），拿不到时回退默认「响应」
+            val noteText = stop.statusNote?.takeIf { it.isNotBlank() }
+                ?: stringResource(LineRes.string.line_rail_condition)
             Text(
-                text = stringResource(LineRes.string.line_rail_condition),
+                text = noteText,
                 fontSize = 9.sp,
                 lineHeight = 11.sp,
                 fontWeight = FontWeight.SemiBold,
@@ -475,6 +502,16 @@ private fun RailBusChip(
         label = "bus_${bus.busId}"
     )
     val arrived = bus.isArrived
+    val infinite = rememberInfiniteTransition(label = "busPulse_${bus.busId}")
+    val pulse by infinite.animateFloat(
+        initialValue = if (arrived) 0.94f else 0.98f,
+        targetValue = if (arrived) 1.10f else 1.02f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = if (arrived) 620 else 1600, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "busPulseValue_${bus.busId}"
+    )
     val containerColor = when {
         isSelected -> MaterialTheme.colorScheme.primaryContainer
         arrived -> busColors.busArrivingAmber
@@ -493,6 +530,7 @@ private fun RailBusChip(
         color = containerColor,
         contentColor = contentColor,
         border = if (isSelected) BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary) else null,
+        shadowElevation = if (isSelected) 3.dp else 1.dp,
         modifier = Modifier
             .offset {
                 val centerPx = with(density) {
@@ -503,6 +541,10 @@ private fun RailBusChip(
                     x = (centerPx - halfChipPx).roundToInt(),
                     y = with(density) { (RailChipHeight * tier).toPx() }.roundToInt()
                 )
+            }
+            .graphicsLayer {
+                scaleX = pulse
+                scaleY = pulse
             }
             .width(RailChipWidth)
             .height(RailChipHeight)

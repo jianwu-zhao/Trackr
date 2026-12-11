@@ -68,7 +68,11 @@ class AndroidTtsAnnouncer(
         }
         requestFocus()
         val id = "trackr_say_${++utteranceSeq}"
-        if (tts.speak(sentence, TextToSpeech.QUEUE_FLUSH, null, id) != TextToSpeech.SUCCESS) {
+        val params = android.os.Bundle().apply {
+            putInt(TextToSpeech.Engine.KEY_PARAM_VOLUME, 100)
+            putInt(TextToSpeech.Engine.KEY_PARAM_STREAM, android.media.AudioManager.STREAM_MUSIC)
+        }
+        if (tts.speak(sentence, TextToSpeech.QUEUE_FLUSH, params, id) != TextToSpeech.SUCCESS) {
             abandonFocus()
             scheduleIdleShutdown()
             return@withContext false

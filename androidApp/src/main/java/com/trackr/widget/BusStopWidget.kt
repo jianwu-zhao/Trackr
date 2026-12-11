@@ -71,26 +71,31 @@ class BusStopWidget : GlanceAppWidget(), KoinComponent {
     override suspend fun provideGlance(context: Context, id: GlanceId) {
         val favorites = runCatching { get<BusStopWidgetUpdater>().favorites }.getOrNull()
         provideContent {
-            val favorite = favorites?.collectAsState()?.value?.firstOrNull()
-            BusStopWidgetContent(favorite = favorite, eta = currentState<Preferences>().toEta())
+            val all = favorites?.collectAsState()?.value.orEmpty()
+            val prefs = currentState<Preferences>()
+            BusStopWidgetContent(
+                favorites = all,
+                etaOf = { favId -> prefs.toEta(favId) }
+            )
         }
     }
 
     companion object {
-        private val KEY_FAVORITE_ID = stringPreferencesKey("favorite_id")
-        private val KEY_ETA_TEXT = stringPreferencesKey("eta_text")
-        private val KEY_PROGRESS = intPreferencesKey("progress")
-        private val KEY_UPDATED_AT = longPreferencesKey("updated_at")
 
-        internal fun Preferences.toEta(): BusStopWidgetEta? {
-            val favoriteId = this[KEY_FAVORITE_ID] ?: return null
+        internal fun Preferences.toEta(favoriteId: String): BusStopWidgetEta? {
+            val text = this[etaTextKey(favoriteId)] ?: return null
             return BusStopWidgetEta(
                 favoriteId = favoriteId,
-                etaText = this[KEY_ETA_TEXT] ?: BusStopWidgetUpdater.ETA_LOADING,
-                progressPercent = this[KEY_PROGRESS] ?: 0,
-                updatedAtMillis = this[KEY_UPDATED_AT] ?: 0L
+                etaText = text,
+                progressPercent = this[progressKey(favoriteId)] ?: 0,
+                updatedAtMillis = this[updatedAtKey(favoriteId)] ?: 0L
             )
         }
+
+        // 收藏 id 含特殊字符（$、#、中文），键名用 hashCode 保证合法
+        private fun etaTextKey(id: String) = stringPreferencesKey("eta_${id.hashCode()}")
+        private fun progressKey(id: String) = intPreferencesKey("prog_${id.hashCode()}")
+        private fun updatedAtKey(id: String) = longPreferencesKey("upd_${id.hashCode()}")
 
         /** 桌面上本小组件的全部实例（按旧 receiver 类名查，升级前加的也算） */
         fun glanceIds(context: Context): List<GlanceId> {
@@ -107,10 +112,9 @@ class BusStopWidget : GlanceAppWidget(), KoinComponent {
             for (id in ids) {
                 updateAppWidgetState(context, PreferencesGlanceStateDefinition, id) { prefs ->
                     prefs.toMutablePreferences().apply {
-                        this[KEY_FAVORITE_ID] = eta.favoriteId
-                        this[KEY_ETA_TEXT] = eta.etaText
-                        this[KEY_PROGRESS] = eta.progressPercent
-                        this[KEY_UPDATED_AT] = eta.updatedAtMillis
+                        this[etaTextKey(eta.favoriteId)] = eta.etaText
+                        this[progressKey(eta.favoriteId)] = eta.progressPercent
+                        this[updatedAtKey(eta.favoriteId)] = eta.updatedAtMillis
                     }
                 }
                 widget.update(context, id)
@@ -137,14 +141,15 @@ private val Accent = ColorProvider(Color(0xFF006688))
  */
 @Composable
 internal fun BusStopWidgetContent(
-    favorite: FavoriteStationLine?,
-    eta: BusStopWidgetEta?,
+    favorites: List<FavoriteStationLine>,
+    etaOf: (String) -> BusStopWidgetEta?,
     nowMillis: Long = System.currentTimeMillis()
 ) {
     val context = LocalContext.current
-    // 点击主视图：有收藏就打开它的线路详情（trackr://line），没有就只打开应用
-    val mainIntent = if (favorite != null) {
-        DeepLinkIntents.activityIntent(context, favorite.lineDetailLink())
+    val first = favorites.firstOrNull()
+    // 点击主视图：有收藏就打开第一条的线路详情，没有就只打开应用
+    val mainIntent = if (first != null) {
+        DeepLinkIntents.activityIntent(context, first.lineDetailLink())
     } else {
         Intent(context, MainActivity::class.java)
     }.apply {
@@ -155,26 +160,39 @@ internal fun BusStopWidgetContent(
             .fillMaxSize()
             .background(ImageProvider(R.drawable.bg_widget_card))
             .padding(14.dp)
-            .clickable(actionStartActivity(mainIntent))
     ) {
-        if (favorite == null) {
-            EmptyContent()
+        if (favorites.isEmpty()) {
+            EmptyContent(context = context)
         } else {
-            val shown = eta?.takeIf { it.favoriteId == favorite.id }
-            FavoriteContent(
-                favorite = favorite,
-                etaText = shown?.etaText ?: BusStopWidgetUpdater.ETA_LOADING,
-                progressPercent = shown?.progressPercent ?: 0,
-                updatedAtMillis = shown?.updatedAtMillis ?: nowMillis
-            )
+            Column(modifier = GlanceModifier.fillMaxSize()) {
+                // 每条收藏一张小卡：各自点击进入对应线路详情
+                favorites.take(3).forEachIndexed { index, fav ->
+                    val shown = etaOf(fav.id)
+                    FavoriteContent(
+                        favorite = fav,
+                        etaText = shown?.etaText ?: BusStopWidgetUpdater.ETA_LOADING,
+                        progressPercent = shown?.progressPercent ?: 0,
+                        updatedAtMillis = shown?.updatedAtMillis ?: nowMillis,
+                        showRefresh = index == 0,
+                        context = context
+                    )
+                    if (index < favorites.lastIndex) {
+                        Spacer(GlanceModifier.height(10.dp))
+                    }
+                }
+            }
         }
     }
 }
 
 @Composable
-private fun EmptyContent() {
+private fun EmptyContent(context: Context) {
     Column(
-        modifier = GlanceModifier.fillMaxSize(),
+        modifier = GlanceModifier
+            .fillMaxSize()
+            .clickable(actionStartActivity(Intent(context, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            })),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -195,63 +213,69 @@ private fun FavoriteContent(
     favorite: FavoriteStationLine,
     etaText: String,
     progressPercent: Int,
-    updatedAtMillis: Long
+    updatedAtMillis: Long,
+    showRefresh: Boolean = true,
+    context: Context
 ) {
-    Column(modifier = GlanceModifier.fillMaxSize()) {
+    // 每条卡独立点击：进入对应线路详情
+    val lineIntent = DeepLinkIntents.activityIntent(context, favorite.lineDetailLink()).apply {
+        flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+    }
+    Column(
+        modifier = GlanceModifier
+            .fillMaxWidth()
+            .clickable(actionStartActivity(lineIntent))
+    ) {
         // 顶部信息行：线路名、城市/数据源标签、更新时间、刷新按钮
         Row(modifier = GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text(
                 text = favorite.displayLineName,
-                style = TextStyle(color = TextPrimary, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                style = TextStyle(color = TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
             )
-            Spacer(GlanceModifier.width(6.dp))
+            Spacer(GlanceModifier.width(4.dp))
             Text(
-                text = "${favorite.cityName} · ${favorite.source.displayName}",
-                style = TextStyle(color = TextSecondary, fontSize = 11.sp)
+                text = "开往 ${favorite.endStop}",
+                style = TextStyle(color = TextSecondary, fontSize = 11.sp),
+                maxLines = 1
             )
             Spacer(GlanceModifier.defaultWeight())
             Text(
                 text = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(updatedAtMillis)),
-                style = TextStyle(color = TextTertiary, fontSize = 11.sp),
-                modifier = GlanceModifier.padding(end = 6.dp)
+                style = TextStyle(color = TextTertiary, fontSize = 10.sp),
+                modifier = GlanceModifier.padding(end = 4.dp)
             )
-            Image(
-                provider = ImageProvider(R.drawable.ic_widget_refresh),
-                contentDescription = "刷新",
-                modifier = GlanceModifier
-                    .size(26.dp)
-                    .padding(4.dp)
-                    .clickable(actionRunCallback<RefreshBusStopWidgetAction>())
-            )
+            if (showRefresh) {
+                Image(
+                    provider = ImageProvider(R.drawable.ic_widget_refresh),
+                    contentDescription = "刷新",
+                    modifier = GlanceModifier
+                        .size(26.dp)
+                        .padding(4.dp)
+                        .clickable(actionRunCallback<RefreshBusStopWidgetAction>())
+                )
+            }
         }
-        // 方向与候车站
+        // 候车站 + 倒计时 一行紧凑排
         Row(
-            modifier = GlanceModifier.fillMaxWidth().padding(top = 4.dp),
+            modifier = GlanceModifier.fillMaxWidth().padding(top = 3.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                text = "开往 ${favorite.endStop}",
-                style = TextStyle(color = TextSecondary, fontSize = 12.sp),
+                text = "候车站: ${favorite.targetStopName}",
+                style = TextStyle(color = Accent, fontSize = 11.sp, fontWeight = FontWeight.Bold),
                 maxLines = 1
             )
-            Text(text = " · ", style = TextStyle(color = TextTertiary, fontSize = 12.sp))
+            Spacer(GlanceModifier.defaultWeight())
             Text(
-                text = "候车站: ${favorite.targetStopName}",
-                style = TextStyle(color = Accent, fontSize = 12.sp, fontWeight = FontWeight.Bold),
-                maxLines = 1
+                text = etaText,
+                style = TextStyle(color = Accent, fontSize = 15.sp, fontWeight = FontWeight.Bold)
             )
         }
-        // 倒计时大字
-        Text(
-            text = etaText,
-            style = TextStyle(color = Accent, fontSize = 17.sp, fontWeight = FontWeight.Bold),
-            modifier = GlanceModifier.padding(top = 6.dp)
-        )
         // 实时到站进度条
-        Spacer(GlanceModifier.height(6.dp))
+        Spacer(GlanceModifier.height(4.dp))
         LinearProgressIndicator(
             progress = progressPercent.coerceIn(0, 100) / 100f,
-            modifier = GlanceModifier.fillMaxWidth().height(5.dp)
+            modifier = GlanceModifier.fillMaxWidth().height(4.dp)
         )
     }
 }

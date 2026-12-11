@@ -273,6 +273,12 @@ class DefaultRealtimeRepository(
         lineNameHint: String,
         directionHint: Int
     ): Result<BusLineDetail> {
+        val resolvedName = lineNameHint.ifBlank {
+            lineId.substringBeforeLast('$', "").ifBlank { lineId }
+        }
+        val resolvedDir = if (directionHint == 0) {
+            lineId.substringAfterLast('$', "").toIntOrNull() ?: directionHint
+        } else directionHint
         val request = LineDetailRequest(
             lineId = lineId,
             targetOrder = targetOrder,
@@ -280,8 +286,8 @@ class DefaultRealtimeRepository(
             wgsLat = wgsLat,
             wgsLng = wgsLng,
             source = source,
-            lineNameHint = lineNameHint,
-            directionHint = directionHint
+            lineNameHint = resolvedName,
+            directionHint = resolvedDir
         )
         val key = LineDetailKey(
             source = source,

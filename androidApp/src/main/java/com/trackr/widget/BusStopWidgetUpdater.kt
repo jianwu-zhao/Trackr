@@ -9,6 +9,8 @@ import com.trackr.core.model.FavoriteStationLine
 import com.trackr.core.model.TransitCity
 import com.trackr.core.model.displayLineName
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -59,34 +61,59 @@ class BusStopWidgetUpdater(
         publish: suspend (instances: List<T>, eta: BusStopWidgetEta) -> Unit
     ) {
         if (instances.isEmpty()) return
-        val favorite = currentFavorite() ?: return
+        val favorites = favorites.value
+        if (favorites.isEmpty()) return
 
-        publish(instances, loading(favorite))
+        // 先给每条收藏推「查询中…」
+        favorites.forEach { fav -> publish(instances, loading(fav)) }
 
-        val (text, progress) = try {
-            val detail = withTimeoutOrNull(timeoutMillis) {
-                realtime.getLineDetail(
-                    city = TransitCity(
-                        cityId = favorite.cityId,
-                        cityName = favorite.cityName,
-                        mygolbsCityCode = favorite.mygolbsCityCode.takeIf { it.isNotBlank() }
-                    ),
-                    lineId = favorite.lineId,
-                    targetOrder = favorite.targetOrder,
-                    stationId = favorite.targetStopId,
-                    source = favorite.source,
-                    lineNameHint = favorite.displayLineName,
-                    directionHint = favorite.direction
-                ).getOrNull()
+        // 并发拉全部收藏的实时数据（最多 5 条，避免一次刷爆请求）
+        coroutineScope {
+            favorites.take(MAX_REFRESH_FAVORITES).map { fav ->
+                async {
+                    val (text, progress) = try {
+                        val detail = withTimeoutOrNull(timeoutMillis) {
+                            realtime.getLineDetail(
+                                city = TransitCity(
+                                    cityId = fav.cityId,
+                                    cityName = fav.cityName,
+                                    mygolbsCityCode = fav.mygolbsCityCode.takeIf { it.isNotBlank() }
+                                ),
+                                lineId = fav.lineId,
+                                targetOrder = fav.targetOrder,
+                                stationId = fav.targetStopId,
+                                source = fav.source,
+                                lineNameHint = fav.displayLineName,
+                                directionHint = fav.direction
+                            ).getOrNull()
+                        }
+                        // 没车、详情又没给下一班发车时间时回落时刻表（10:00 这类「下一班」）
+                        val fallback = if (detail != null &&
+                            detail.nextDepartureFromStart.isNullOrBlank() &&
+                            detail.buses.none { it.order <= fav.targetOrder }) {
+                            withTimeoutOrNull(timeoutMillis) {
+                                realtime.getTimetable(
+                                    TransitCity(
+                                        cityId = fav.cityId,
+                                        cityName = fav.cityName,
+                                        mygolbsCityCode = fav.mygolbsCityCode.takeIf { it.isNotBlank() }
+                                    ),
+                                    detail.line
+                                ).getOrNull()?.nextDeparture
+                            }
+                        } else null
+                        widgetEtaOf(fav, detail, fallback)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        ETA_NETWORK_ERROR to 0
+                    }
+                    BusStopWidgetEta(fav.id, text, progress, nowMillis())
+                }
+            }.forEach { deferred ->
+                publish(instances, deferred.await())
             }
-            widgetEtaOf(favorite, detail)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            // 原来进度保持基础布局的 0
-            ETA_NETWORK_ERROR to 0
         }
-        publish(instances, BusStopWidgetEta(favorite.id, text, progress, nowMillis()))
     }
 
     /** 基础布局：「查询中…」、进度 0 */
@@ -98,6 +125,8 @@ class BusStopWidgetUpdater(
         const val FETCH_TIMEOUT_MS = 7_000L
 
         const val ETA_LOADING = "查询中…"
+        /** 小组件最多同时刷新几条收藏，再多只取前几条 */
+        const val MAX_REFRESH_FAVORITES = 5
         const val ETA_TIMEOUT = "点击刷新同步数据"
         const val ETA_NETWORK_ERROR = "网络连接异常，点击刷新"
     }
@@ -107,11 +136,17 @@ class BusStopWidgetUpdater(
  * 根据线路详情算小组件主文案与进度（原 `BusStopWidgetProvider.buildEta`，逻辑不变）。
  * [detail] 为 null（超时 / 失败）时是「点击刷新同步数据」。
  */
-internal fun widgetEtaOf(favorite: FavoriteStationLine, detail: BusLineDetail?): Pair<String, Int> {
+internal fun widgetEtaOf(
+    favorite: FavoriteStationLine,
+    detail: BusLineDetail?,
+    fallbackNextDeparture: String? = null
+): Pair<String, Int> {
     if (detail == null) return BusStopWidgetUpdater.ETA_TIMEOUT to 0
 
     // 到站文字走 ArrivalText（「到站了」按 ArrivalRules 判；车都过了只给下一班始发时间）
     val line = detail.line
+    val nextDeparture = detail.nextDepartureFromStart?.takeIf { it.isNotBlank() }
+        ?: fallbackNextDeparture?.takeIf { it.isNotBlank() }
     val state = ArrivalText.stateFor(
         targetOrder = favorite.targetOrder,
         buses = detail.buses,
@@ -119,7 +154,7 @@ internal fun widgetEtaOf(favorite: FavoriteStationLine, detail: BusLineDetail?):
         startStop = line.startStop,
         firstTime = line.firstTime,
         lastTime = line.lastTime,
-        nextDeparture = detail.nextDepartureFromStart,
+        nextDeparture = nextDeparture,
         statusDescription = detail.statusDescription,
         now = ArrivalText.localTimeOf(detail.updatedAtMillis)
     )

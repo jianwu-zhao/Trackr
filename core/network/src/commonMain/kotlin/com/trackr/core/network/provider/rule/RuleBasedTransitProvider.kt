@@ -375,6 +375,10 @@ class RuleBasedTransitProvider(
         val endpoint = doc.endpoints.line
         val vars = baseVars(cfg, doc, city) + buildMap {
             put("lineId", request.lineId)
+            // lineId 在追客内部约定是「源ID$方向」；有的源（车来了）真实 ID 是纯数字，用它查会被服务器拒。
+            // 提供 lineIdRaw：把末尾的「$数字」方向后缀剥掉（掌上公交「5路$1」这种 $ 是 ID 本身的一部分，
+            // 剥掉会错，所以规则按需选用 {{lineIdRaw}}，不用就取 {{lineId}}）。
+            put("lineIdRaw", stripDirectionSuffix(request.lineId))
             put("targetOrder", request.targetOrder?.toString())
             put("stationId", request.stationId)
             put("lineNameHint", request.lineNameHint)
@@ -512,7 +516,8 @@ class RuleBasedTransitProvider(
                     toTime = sf.readString(segMap.toTime, ""),
                     intervalMinutes = sf.readInt(segMap.intervalMinutes, -1),
                     intervalTips = sf.readString(segMap.intervalTips, ""),
-                    departures = segMap.departuresPath?.let { extractStringList(el, it) }.orEmpty()
+                    departures = segMap.departuresPath?.let { extractStringList(el, it) }.orEmpty(),
+                    peakLabel = sf.readString(segMap.peakLabel, "")
                 )
             }
         }.orEmpty()
@@ -713,7 +718,18 @@ class RuleBasedTransitProvider(
                 wgsLng = wgsLng,
                 capacityLevel = f.readInt(mapping.capacityLevel, 0),
                 distanceToTargetMeters = f.readIntOrNull(mapping.distanceToTargetMeters),
-                etaSeconds = f.readInt(mapping.etaSeconds, -1),
+                etaSeconds = run {
+                    val direct = f.readInt(mapping.etaSeconds, -1)
+                    if (direct >= 0 || mapping.etaMillis == null) direct
+                    else {
+                        val tms = f.readDoubleOrNull(mapping.etaMillis)?.toLong()
+                        if (tms == null || tms <= 0) -1
+                        else {
+                            val diff = (tms - kotlin.time.Clock.System.now().toEpochMilliseconds()) / 1000
+                            if (diff in 0..86400) diff.toInt() else -1
+                        }
+                    }
+                },
                 expectedArrivalTimeText = f.readStringOrNull(mapping.expectedArrivalTimeText),
                 nextStopName = f.readStringOrNull(mapping.nextStopName)
             )
@@ -936,7 +952,7 @@ class RuleBasedTransitProvider(
                     ?.let { (RuleJsonPath.selectFirst(root, it) as? JsonPrimitive)?.content }
                     ?.takeIf { it.isNotBlank() }
                     ?: "业务状态码=${actual ?: "空"}"
-                throw IOException("规则数据源返回业务错误：$msg（$safeTarget）")
+                throw IOException("规则数据源返回业务错误：$msg（$safeTarget）[params: ${parsedUrl.encodedQuery}]")
             }
         }
         // 预处理第二段：业务状态校验通过后，把加密 / 编码的字段解成新的根节点
@@ -1123,4 +1139,14 @@ class RuleBasedTransitProvider(
         }
         return if (sqrt(bestDistSq).isFinite()) bestOrder to bestT else null
     }
+}
+
+
+/** 去掉追客内部给 lineId 附加的「$方向」后缀（仅当 $ 后是纯数字），返回真实 ID */
+private fun stripDirectionSuffix(lineId: String): String {
+    val idx = lineId.lastIndexOf('$')
+    if (idx > 0 && lineId.substring(idx + 1).toIntOrNull() != null) {
+        return lineId.substring(0, idx)
+    }
+    return lineId
 }

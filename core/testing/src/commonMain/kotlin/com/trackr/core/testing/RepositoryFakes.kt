@@ -261,6 +261,11 @@ class FakeFavoritesRepository(
         }
     }
 
+    override suspend fun updateFavorite(item: FavoriteStationLine) {
+        _favorites.update { list -> list.map { if (it.id == item.id) item else it } }
+        refresh()
+    }
+
     override suspend fun removeFavorite(id: String) {
         _favorites.update { list -> list.filterNot { it.id == id } }
         refresh()

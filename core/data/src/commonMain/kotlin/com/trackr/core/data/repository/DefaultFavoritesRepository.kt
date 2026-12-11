@@ -98,6 +98,13 @@ class DefaultFavoritesRepository private constructor(
         }
     }
 
+    override suspend fun updateFavorite(item: FavoriteStationLine) = locked {
+        val existing = state.stops.firstOrNull { it.id == item.id } ?: return@locked
+        if (existing == item) return@locked
+        val next = rebuild(stops = state.stops.map { if (it.id == item.id) item else it })
+        commit(next, FavoritesWrite(stops = next.stops))
+    }
+
     override suspend fun removeFavorite(id: String) = locked {
         if (state.stops.none { it.id == id }) return@locked
         val next = rebuild(

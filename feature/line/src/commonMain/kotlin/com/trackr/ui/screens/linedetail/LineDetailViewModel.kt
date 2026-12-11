@@ -75,7 +75,9 @@ enum class PanelMode {
 data class LineStatic(
     val line: BusLineDirection,
     val reverseDirection: BusLineDirection?,
-    val stops: List<BusStop>
+    val stops: List<BusStop>,
+    /** 线路级标签（如「响应式停靠」）：整条线所有站都带同一 statusNote 时提取出来，显示在标题下方 */
+    val lineTag: String = ""
 )
 
 /**
@@ -431,7 +433,7 @@ class LineDetailViewModel(
         val city = effectiveCity()
         val key = LineStopsCache.keyOf(currentSource, city.cityId, city.mygolbsCityCode.orEmpty(), currentLineId)
         val cached = lineStopsCache.read(key) ?: return
-        val static = LineStatic(cached.line, cached.reverseDirection, cached.stops)
+        val static = LineStatic(cached.line, cached.reverseDirection, stripUniformNote(cached.stops), inferLineTag(cached.stops))
         lastCachedStatic = static
         _uiState.update { state ->
             if (state.static != null) {
@@ -634,7 +636,8 @@ class LineDetailViewModel(
                 targetOrder = targetOrder,
                 stationId = stationId,
                 source = currentSource,
-                lineNameHint = lineNameHint
+                lineNameHint = lineNameHint,
+                directionHint = parseDirectionFromLineId(requestLineId)
             )
 
             result.onSuccess { fetched ->
@@ -717,7 +720,8 @@ class LineDetailViewModel(
             city = city,
             lineId = reverse.lineId,
             source = reverse.source,
-            lineNameHint = reverse.name
+            lineNameHint = reverse.name,
+            directionHint = parseDirectionFromLineId(reverse.lineId)
         ).getOrNull() ?: return null
         val stop = resolveEntryStop(revDetail.stops, entryBoardStopName, entryAlightStopName) ?: return null
         return revDetail to stop
@@ -745,7 +749,7 @@ class LineDetailViewModel(
     /** 把一份新数据拆成静态 / 实时两半写进状态；静态没变就沿用旧实例 */
     private fun applyDetail(detail: BusLineDetail, targetStop: BusStop?) {
         currentDetail = detail
-        val newStatic = LineStatic(detail.line, detail.reverseDirection, detail.stops)
+        val newStatic = LineStatic(detail.line, detail.reverseDirection, stripUniformNote(detail.stops), inferLineTag(detail.stops))
         _uiState.update {
             val static = if (it.static == newStatic) it.static else newStatic
             val live = LineLive(
@@ -989,7 +993,8 @@ class LineDetailViewModel(
                     city = currentCity,
                     lineId = reverse.lineId,
                     source = reverse.source,
-                    lineNameHint = reverse.name
+                    lineNameHint = reverse.name,
+                    directionHint = parseDirectionFromLineId(reverse.lineId)
                 )
 
                 reverseResult.onSuccess { revDetail ->
@@ -1261,4 +1266,25 @@ class LineDetailViewModel(
 private fun shanghaiNowHHmm(): String {
     val t = Clock.System.now().toLocalDateTime(TimeZone.of("Asia/Shanghai")).time
     return "${t.hour.toString().padStart(2, '0')}:${t.minute.toString().padStart(2, '0')}"
+}
+
+
+private fun parseDirectionFromLineId(lineId: String): Int {
+    val tail = lineId.substringAfterLast('$', "")
+    if (tail.isNotBlank()) tail.toIntOrNull()?.let { return it }
+    val hashTail = lineId.substringAfterLast('#', "")
+    return hashTail.toIntOrNull() ?: 0
+}
+
+
+/** 整条线所有站都标同一个 statusNote（如响应式停靠）时，把它提成线路级标签 */
+private fun inferLineTag(stops: List<com.trackr.core.model.BusStop>): String {
+    val notes = stops.mapNotNull { it.statusNote?.takeIf { n -> n.isNotBlank() } }.distinct()
+    return if (notes.size == 1 && stops.size > 2 && stops.all { it.statusNote == notes[0] }) notes[0] else ""
+}
+
+/** 整线统一标签已提到标题时，把每站重复的 statusNote 清掉，走向条不再逐站重复显示 */
+private fun stripUniformNote(stops: List<com.trackr.core.model.BusStop>): List<com.trackr.core.model.BusStop> {
+    val tag = inferLineTag(stops)
+    return if (tag.isBlank()) stops else stops.map { if (it.statusNote == tag) it.copy(statusNote = null) else it }
 }

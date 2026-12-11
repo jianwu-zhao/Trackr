@@ -29,11 +29,14 @@ class BusStopWidgetProvider : GlanceAppWidgetReceiver() {
         super.onUpdate(context, appWidgetManager, appWidgetIds)
         BusStopWidgetWorker.schedulePeriodic(context)
         BusStopWidgetWorker.refreshNow(context)
+        // 有小组件实例就启动每分钟实时刷新前台服务
+        WidgetRealtimeService.start(context)
     }
 
     override fun onDisabled(context: Context) {
         super.onDisabled(context)
         BusStopWidgetWorker.cancel(context)
+        WidgetRealtimeService.stop(context)
     }
 
     companion object {

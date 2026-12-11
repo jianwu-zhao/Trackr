@@ -456,7 +456,9 @@ data class TimetableSegment(
     val toTime: String,
     val intervalMinutes: Int = -1,
     val intervalTips: String = "",
-    val departures: List<String> = emptyList()
+    val departures: List<String> = emptyList(),
+    /** 时段标签（如「早高峰」「晚高峰」「平峰」），数据源提供时显示在间隔前 */
+    val peakLabel: String = ""
 )
 
 /**

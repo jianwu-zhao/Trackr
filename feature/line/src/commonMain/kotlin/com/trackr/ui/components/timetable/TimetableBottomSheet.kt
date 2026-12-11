@@ -135,7 +135,17 @@ fun TimetableBottomSheet(
                     ) {
                         Text("${seg.fromTime} – ${seg.toTime}", fontSize = 13.sp)
                         Text(
-                            text = if (seg.intervalTips.isNotEmpty()) seg.intervalTips else if (seg.intervalMinutes > 0) stringResource(LineRes.string.line_timetable_interval_minutes, seg.intervalMinutes) else stringResource(LineRes.string.line_timetable_planned),
+                            text = run {
+                                if (seg.peakLabel.isNotEmpty()) {
+                                    seg.peakLabel
+                                } else if (seg.intervalTips.isNotEmpty()) {
+                                    seg.intervalTips
+                                } else {
+                                    val derived = if (seg.intervalMinutes > 0) seg.intervalMinutes else deriveIntervalMinutes(seg.departures)
+                                    if (derived > 0) stringResource(LineRes.string.line_timetable_interval_minutes, derived)
+                                    else stringResource(LineRes.string.line_timetable_planned)
+                                }
+                            },
                             fontSize = 13.sp,
                             fontWeight = FontWeight.Medium,
                             color = MaterialTheme.colorScheme.primary
@@ -213,4 +223,20 @@ fun TimetableBottomSheet(
             Spacer(modifier = Modifier.height(24.dp))
         }
     }
+}
+
+
+private fun deriveIntervalMinutes(departures: List<String>): Int {
+    val mins = departures.mapNotNull { t ->
+        val parts = t.trim().split(":")
+        if (parts.size < 2) null else {
+            val h = parts[0].toIntOrNull() ?: return@mapNotNull null
+            val m = parts[1].trim().take(2).toIntOrNull() ?: return@mapNotNull null
+            h * 60 + m
+        }
+    }.sorted()
+    if (mins.size < 2) return -1
+    val diffs = mins.zipWithNext { a, b -> b - a }.filter { it > 0 }.sorted()
+    if (diffs.isEmpty()) return -1
+    return diffs[diffs.size / 2]
 }

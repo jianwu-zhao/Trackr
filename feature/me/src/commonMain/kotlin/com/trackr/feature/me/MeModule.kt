@@ -44,6 +44,7 @@ val meModule = module {
             settings = get(),
             notices = get(),
             realtime = getOrNull(),
+            favorites = getOrNull(),
             userLocationStore = getOrNull()
         )
     } onClose { it?.close() }
