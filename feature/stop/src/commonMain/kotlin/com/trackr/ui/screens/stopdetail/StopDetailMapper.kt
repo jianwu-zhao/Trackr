@@ -60,11 +60,10 @@ internal fun arrivalOf(status: NearbyStopLineStatus): ArrivalDisplay {
     }
     // 和排序（ArrivalText.arrivalRank）、首页用同一辆车：开到本站之前最近的那辆
     val bus = ArrivalText.nearestBus(status.targetOrder, status.approachingBuses) ?: status.approachingBuses.firstOrNull()
-    val __diag = if (bus == null) "无车(总额${status.approachingBuses.size})" else null
     val state = if (bus != null) {
         ArrivalText.stateForBus(status.targetOrder, bus)
     } else {
-        ArrivalState.NoService(__diag ?: "暂无在途车辆")
+        ArrivalState.NoService("暂无在途车辆")
     }
     return ArrivalText.format(state, lineName = status.line.displayLineName, stopName = status.targetStopName)
 }

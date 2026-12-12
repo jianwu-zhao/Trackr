@@ -63,3 +63,8 @@ xcuserdata/
 iosApp/DerivedData/
 iosApp/Configuration/Local.xcconfig
 iosApp/Pods/
+
+# 签名与本地密钥
+*.keystore
+*.jks
+trackr_build.keystore
